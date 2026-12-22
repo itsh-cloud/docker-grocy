@@ -1,0 +1,106 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended"
+  ],
+  "platformAutomerge": true,
+  "automergeStrategy": "rebase",
+  "customManagers": [
+    {
+      "description": "grocy release and the hash of its zip file. The datasource looks releases up by tag and finds the zip by the current hash, so the value needs the v that the Dockerfile leaves out.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^Dockerfile$/"
+      ],
+      "matchStrings": [
+        "ARG GROCY_VERSION=(?<version>\\S+)\\nARG GROCY_SHA256=(?<currentDigest>[a-f0-9]{64})"
+      ],
+      "depNameTemplate": "grocy/grocy",
+      "datasourceTemplate": "github-release-attachments",
+      "currentValueTemplate": "v{{{version}}}",
+      "autoReplaceStringTemplate": "ARG GROCY_VERSION={{{replace '^v' '' newValue}}}\nARG GROCY_SHA256={{{newDigest}}}"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Auto-merge once CI passes; hold majors for manual review.",
+      "matchUpdateTypes": [
+        "patch",
+        "minor",
+        "digest",
+        "pin",
+        "pinDigest"
+      ],
+      "automerge": true
+    },
+    {
+      "description": "A new digest for the same version means that a released tag was moved, so a person looks at it. php and busybox are rebuilt under the same tag all the time.",
+      "matchUpdateTypes": [
+        "digest"
+      ],
+      "matchPackageNames": [
+        "!php",
+        "!busybox"
+      ],
+      "automerge": false
+    },
+    {
+      "description": "Major bumps need a human (breaking changes likely).",
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "automerge": false,
+      "addLabels": [
+        "needs-review"
+      ]
+    },
+    {
+      "description": "Soak period for new versions of grocy and the container images, because a release can be followed by a fix within days. Digest updates get none, so that security rebuilds of the base image are not held back.",
+      "matchDatasources": [
+        "github-release-attachments",
+        "docker"
+      ],
+      "matchUpdateTypes": [
+        "patch",
+        "minor",
+        "major"
+      ],
+      "minimumReleaseAge": "3 days"
+    },
+    {
+      "description": "GitHub Actions are pinned by commit SHA with the version in a comment, and get the same soak. Their age comes from the GitHub release, because whoever pushes a tag can choose its date.",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchDepTypes": [
+        "action"
+      ],
+      "overrideDatasource": "github-releases",
+      "pinDigests": true,
+      "minimumReleaseAge": "3 days"
+    },
+    {
+      "description": "grocy pins the PHP minor in its composer.json, so PHP moves by hand together with a grocy release.",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "php"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "major"
+      ],
+      "enabled": false
+    }
+  ],
+  "osvVulnerabilityAlerts": true,
+  "vulnerabilityAlerts": {
+    "schedule": [
+      "at any time"
+    ],
+    "addLabels": [
+      "security"
+    ]
+  }
+}
