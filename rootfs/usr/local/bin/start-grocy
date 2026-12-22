@@ -1,0 +1,130 @@
+#!/bin/sh
+# shellcheck disable=SC2016
+set -eu
+
+data=$GROCY_DATAPATH
+db=$data/grocy.db
+state=$data/.image-grocy-version
+# Checksum of the database after a failed migration, and the backup from before it.
+pending=$data/.image-grocy-upgrade
+restore_hint="Restoring a backup takes more than copying it back, see https://github.com/itsh-cloud/docker-grocy/blob/main/README.md#going-back-to-an-earlier-version"
+
+die() {
+	echo "start-grocy: $*" >&2
+	exit 1
+}
+
+# grocy runs the files 8888 and 9999 every time and does not count them as schema versions.
+image_migration() {
+	php -r 'echo max(array_diff(array_map("intval", scandir("/app/migrations")), [8888, 9999]));'
+}
+
+database_migration() {
+	php -r '
+		$db = new PDO("sqlite:$argv[1]");
+		$tables = $db->query("SELECT name FROM sqlite_master")->fetchAll(PDO::FETCH_COLUMN);
+		echo in_array("migrations", $tables)
+			? (int) $db->query("SELECT MAX(migration) FROM migrations WHERE migration NOT IN (8888, 9999)")->fetchColumn()
+			: 0;
+	' "$db"
+}
+
+checksum() {
+	sha256sum <"$db" | cut -d ' ' -f 1
+}
+
+# Never replaces a file, an existing backup may be the only intact copy.
+save_backup() {
+	partial=$data/backups/.partial.db
+	mkdir -p "$data/backups" || die "cannot create $data/backups"
+	rm -f "$partial"
+	if ! php -r '(new PDO("sqlite:$argv[1]"))->prepare("VACUUM INTO ?")->execute([$argv[2]]);' "$db" "$partial" ||
+		! sync "$partial"; then
+		rm -f "$partial"
+		die "the backup failed, so grocy $new does not touch the database"
+	fi
+	backup=$data/backups/grocy-$old.db
+	while [ -e "$backup" ]; do
+		sleep 1
+		backup=$data/backups/grocy-$old-$(date -u +%Y%m%dT%H%M%SZ).db
+	done
+	mv "$partial" "$backup"
+	echo "start-grocy: saved the database of grocy $old to $backup"
+}
+
+for path in "$data" "$db" "$data/backups" "$data/plugins" "$data/storage" "$data/viewcache"; do
+	if [ -e "$path" ] && [ ! -w "$path" ]; then
+		die "$path is not writable by uid $(id -u)"
+	fi
+done
+
+new=$(php -r 'echo json_decode(file_get_contents("/app/version.json"))->Version;')
+old=
+if [ -f "$state" ]; then
+	old=$(cat "$state")
+fi
+
+if [ -n "$old" ] && dpkg --compare-versions "$old" gt "$new"; then
+	die "$data was last used by grocy $old, which is newer than grocy $new in this image. $restore_hint"
+fi
+
+# A failed upgrade leaves the old version in the state file, but may have changed the database.
+if [ -f "$db" ]; then
+	in_database=$(database_migration) || die "cannot read $db"
+	in_image=$(image_migration)
+	if [ "$in_database" -gt "$in_image" ]; then
+		die "a newer grocy has already changed the database (migration $in_database, grocy $new ends at $in_image). $restore_hint"
+	fi
+fi
+
+mkdir -p "$data/plugins" "$data/storage" "$data/viewcache"
+if [ ! -e "$data/config.php" ]; then
+	echo '<?php' >"$data/config.php"
+fi
+
+# Without its marker in the view cache, grocy checks its requirements and settings, creates the
+# marker and quits before it opens the database. Left to the first visitor, that request would
+# end in a redirect.
+rm -f "$data"/viewcache/*.txt
+php /app/public/index.php >&2 || true
+set -- "$data"/viewcache/*.txt
+if [ ! -e "$1" ]; then
+	echo >&2
+	die "grocy does not start with these settings"
+fi
+
+backup=
+if [ -f "$db" ] && [ "$old" != "$new" ]; then
+	old=${old:-unknown}
+	failed=
+	if [ -f "$pending" ]; then
+		read -r failed backup <"$pending" || true
+	fi
+	# Every restart tries a failed upgrade again. An unchanged database needs no second backup.
+	if [ "$failed" != "$(checksum)" ] || [ ! -f "$backup" ]; then
+		save_backup
+	fi
+fi
+
+# A request to / would migrate too, but it answers a failed migration with an error page and
+# exit code 0.
+if ! php -r '
+	define("GROCY_IS_EMBEDDED_INSTALL", false);
+	define("GROCY_DATAPATH", $argv[1]);
+	require "/app/packages/autoload.php";
+	require GROCY_DATAPATH . "/config.php";
+	require "/app/config-dist.php";
+	Grocy\Services\DatabaseMigrationService::GetInstance()->MigrateDatabase();
+' "$data"; then
+	# Reading the database rolls back what a killed migration left in the journal, so the
+	# checksum still matches on the next start.
+	database_migration >/dev/null || true
+	echo "$(checksum) $backup" >"$pending" || true
+	die "the database migration to grocy $new failed.${backup:+ The database from before the upgrade is in $backup.}"
+fi
+
+echo "$new" >"$state.tmp"
+mv "$state.tmp" "$state"
+rm -f "$pending"
+
+exec apache2-foreground

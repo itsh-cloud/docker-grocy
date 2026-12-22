@@ -1,0 +1,4 @@
+#!/bin/sh
+# With a base path set, /login is a 404 from a working grocy, so only no answer (000) or a 5xx counts.
+code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/login)
+[ "$code" -ge 100 ] && [ "$code" -lt 500 ]
