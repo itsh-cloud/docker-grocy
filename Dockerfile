@@ -12,7 +12,7 @@ FROM mlocati/php-extension-installer:2.13.4@sha256:584fcc217b94a10187367552f6571
 
 # PHP stays on the minor that grocy pins in its composer.json. SQLite is Debian's 3.46 on
 # purpose: grocy's recipe and meal plan pages time out on 3.53 and newer.
-FROM php:8.5-apache-trixie@sha256:5a8f5ee1cf2a7d60ea67723cc8447ac7932e894d3c36457e4df77feae9d5a579
+FROM php:8.5-apache-trixie@sha256:482f5e761acf3dae9115046094165205ec33f6492de9d0f1fc714a634f2b2d5e
 
 COPY --from=extensions /usr/bin/install-php-extensions /usr/local/bin/
 # /data is open to everyone because a new volume takes over its mode and any uid has to write there.
