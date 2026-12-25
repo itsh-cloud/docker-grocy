@@ -124,7 +124,9 @@ What is different:
 `GROCY_*` variables and `TZ` work as before. The nginx and PHP files in `/config` have no use here.
 
 1. Stop the old container. Keep its `/config` folder until you are happy with the new one.
-2. Write the `compose.yaml` from the [quick start](#quick-start). Leave out `GROCY_CURRENCY` if your old `config.php` sets the currency, because the variable would win. Do not start it yet. If you already did, run `docker compose down`.
+2. Write the `compose.yaml` from the [quick start](#quick-start). Do not start it yet. If you already did, run `docker compose down`. Check two variables under `environment`:
+   - Leave out `GROCY_CURRENCY` if your old `config.php` sets the currency, because the variable would win.
+   - If your old grocy was 4.6 or older, add `GROCY_AUTH_CLASS: Grocy\Middleware\Auth\DefaultAuthMiddleware`. grocy 4.7 renamed the login classes, and the container does not start with the old name in `config.php`. If you log in through a reverse proxy or LDAP, replace `DefaultAuthMiddleware` with `ReverseProxyAuthMiddleware` or `LdapAuthMiddleware`.
 3. Copy the data and set its owner. This replaces what is already in the new volume. Replace `/path/to/config` with the folder or volume that was mounted at `/config`:
 
    ```bash
